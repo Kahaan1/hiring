@@ -36,7 +36,21 @@ export const env = {
     process.env.PLAYWRIGHT_CHROMIUM_PATH ??
     process.env.PLAYWRIGHT_BROWSERS_PATH ??
     "",
+
+  // ---- Browser posting agent ----
+  browserProvider: () =>
+    (process.env.BROWSER_PROVIDER ?? "browserbase") as "browserbase" | "local",
+  browserbaseApiKey: () => required("BROWSERBASE_API_KEY"),
+  browserbaseProjectId: () => required("BROWSERBASE_PROJECT_ID"),
+
+  // ---- Trigger.dev ----
+  triggerSecretKey: () => process.env.TRIGGER_SECRET_KEY ?? "",
 };
+
+/** True when Trigger.dev is configured (gates the browser-posting path). */
+export function hasTrigger(): boolean {
+  return Boolean(process.env.TRIGGER_SECRET_KEY);
+}
 
 /** True when an Anthropic key is configured (used to gate agent features). */
 export function hasAnthropicKey(): boolean {

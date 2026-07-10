@@ -5,9 +5,10 @@ import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 /**
  * Public apply action. Runs as the anon role (no session). The résumé is
- * uploaded to the public bucket and the candidate + application are created via
- * the `apply_to_posting` SECURITY DEFINER function, which validates that the
- * posting is published. No service-role key required.
+ * uploaded to the PRIVATE 'resumes' bucket under an org-scoped path (so only
+ * that org's members can later read it via a signed URL), and the candidate +
+ * application are created via the `apply_to_posting` SECURITY DEFINER function,
+ * which validates that the posting is published. No service-role key required.
  */
 export async function applyToPosting(formData: FormData) {
   const slug = String(formData.get("slug") ?? "");
@@ -22,18 +23,24 @@ export async function applyToPosting(formData: FormData) {
 
   const supabase = createSupabaseServerClient();
 
-  // Upload résumé if provided (anon insert into the public 'resumes' bucket).
-  let resumeUrl = "";
+  // Resolve the org for this published posting (anon can read published rows).
+  const { data: posting } = await supabase
+    .from("job_postings")
+    .select("org_id")
+    .eq("slug", slug)
+    .eq("status", "published")
+    .maybeSingle();
+  if (!posting) throw new Error("This role is no longer open.");
+
+  // Upload résumé to an org-prefixed path in the private bucket; store the PATH.
+  let resumePath = "";
   if (resume && resume instanceof File && resume.size > 0) {
-    const ext = resume.name.split(".").pop() ?? "pdf";
-    const path = `${slug}/${crypto.randomUUID()}.${ext}`;
+    const ext = (resume.name.split(".").pop() ?? "pdf").replace(/[^a-z0-9]/gi, "").slice(0, 8) || "pdf";
+    const path = `${posting.org_id}/${crypto.randomUUID()}.${ext}`;
     const { error: upErr } = await supabase.storage
       .from("resumes")
       .upload(path, resume, { contentType: resume.type || "application/octet-stream" });
-    if (!upErr) {
-      const { data: pub } = supabase.storage.from("resumes").getPublicUrl(path);
-      resumeUrl = pub.publicUrl;
-    }
+    if (!upErr) resumePath = path;
   }
 
   const { data, error } = await supabase.rpc("apply_to_posting", {
@@ -41,7 +48,7 @@ export async function applyToPosting(formData: FormData) {
     p_name: name,
     p_email: email,
     p_phone: phone,
-    p_resume_url: resumeUrl,
+    p_resume_url: resumePath,
   } as never);
   if (error) throw new Error(error.message);
 

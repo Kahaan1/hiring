@@ -9,6 +9,7 @@ const nav = [
   { href: "/dashboard/postings", label: "Job Postings" },
   { href: "/dashboard/applications", label: "Applicants" },
   { href: "/dashboard/connections", label: "Job Boards" },
+  { href: "/dashboard/runs", label: "Posting Runs" },
 ];
 
 export default async function DashboardLayout({

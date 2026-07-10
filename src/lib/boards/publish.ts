@@ -1,6 +1,6 @@
 import type { JobBoardConnection, JobPosting } from "@/lib/db/types";
 import type { AppSupabaseClient } from "@/lib/supabase/admin";
-import { env } from "@/lib/env";
+import { env, hasTrigger } from "@/lib/env";
 import { getAdapter } from "./registry";
 import { hostedAdapter } from "./hosted";
 import type { PublishContext } from "./types";
@@ -9,7 +9,7 @@ export interface DistributionOutcome {
   connectionId: string | null;
   provider: string;
   label: string;
-  status: "published" | "failed" | "skipped";
+  status: "published" | "failed" | "skipped" | "pending";
   url: string | null;
   detail: string;
 }
@@ -126,11 +126,71 @@ export async function publishPosting(
     }
   };
 
+  const enqueueBrowser = async (c: JobBoardConnection) => {
+    const label = c.label || c.provider;
+    if (!hasTrigger()) {
+      outcomes.push({
+        connectionId: c.id,
+        provider: c.provider,
+        label,
+        status: "skipped",
+        url: null,
+        detail: "Browser posting requires Trigger.dev (TRIGGER_SECRET_KEY) — not configured.",
+      });
+      return;
+    }
+    const { data: run } = await supabase
+      .from("posting_runs")
+      .insert({
+        org_id: opts.orgId,
+        posting_id: posting.id,
+        connection_id: c.id,
+        status: "queued",
+      })
+      .select("id")
+      .single();
+    try {
+      const { tasks } = await import("@trigger.dev/sdk/v3");
+      const handle = await tasks.trigger("post-job-to-board", {
+        runId: run!.id,
+        orgId: opts.orgId,
+        postingId: posting.id,
+        connectionId: c.id,
+      });
+      await supabase.from("posting_runs").update({ trigger_run_id: handle.id }).eq("id", run!.id);
+      outcomes.push({
+        connectionId: c.id,
+        provider: c.provider,
+        label,
+        status: "pending",
+        url: null,
+        detail: "Browser agent queued to post this job.",
+      });
+    } catch (err) {
+      await supabase
+        .from("posting_runs")
+        .update({ status: "failed", error: (err as Error).message })
+        .eq("id", run!.id);
+      outcomes.push({
+        connectionId: c.id,
+        provider: c.provider,
+        label,
+        status: "failed",
+        url: null,
+        detail: `Could not queue browser agent: ${(err as Error).message}`,
+      });
+    }
+  };
+
   if (!hasHosted) {
     await runOne(null, hostedAdapter.provider, {}, hostedAdapter.label);
   }
   for (const c of conns) {
-    await runOne(c.id, c.provider, c.config ?? {}, c.label || c.provider);
+    if (c.kind === "browser") {
+      await enqueueBrowser(c);
+    } else {
+      await runOne(c.id, c.provider, c.config ?? {}, c.label || c.provider);
+    }
   }
 
   // Persist: replace prior distribution rows for this posting.

@@ -58,6 +58,15 @@ export default async function ApplicationDetailPage({
   const candidate = app.candidates;
   const posting = app.job_postings;
 
+  // Résumé is stored as a private-bucket path; sign a short-lived URL.
+  let resumeUrl: string | null = null;
+  if (candidate?.resume_url) {
+    const { data: signed } = await supabase.storage
+      .from("resumes")
+      .createSignedUrl(candidate.resume_url, 300);
+    resumeUrl = signed?.signedUrl ?? null;
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex items-start justify-between">
@@ -68,6 +77,11 @@ export default async function ApplicationDetailPage({
             {candidate?.phone ? ` · ${candidate.phone}` : ""}
           </p>
           <p className="mt-1 text-sm text-slate-500">Applied for {posting?.title}</p>
+          {resumeUrl && (
+            <a href={resumeUrl} target="_blank" className="mt-1 inline-block text-sm text-brand-600 hover:underline">
+              Download résumé ↗
+            </a>
+          )}
         </div>
         <div className="text-right">
           <div className="text-3xl"><ScoreBadge score={app.score} /></div>

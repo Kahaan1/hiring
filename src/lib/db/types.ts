@@ -67,6 +67,8 @@ export type JobPosting = {
   created_at: string;
 };
 
+export type ConnectionKind = "api" | "webhook" | "browser";
+
 export type JobBoardConnection = {
   id: string;
   org_id: string;
@@ -74,6 +76,54 @@ export type JobBoardConnection = {
   label: string;
   config: Record<string, unknown>;
   enabled: boolean;
+  kind: ConnectionKind;
+  post_url: string | null;
+  login_url: string | null;
+  username: string | null;
+  field_hints: Record<string, unknown>;
+  created_at: string;
+};
+
+export type BoardCredential = {
+  id: string;
+  org_id: string;
+  connection_id: string;
+  secret_ciphertext: string;
+  nonce: string;
+  auth_tag: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type PostingRunStatus =
+  | "queued"
+  | "running"
+  | "needs_human"
+  | "succeeded"
+  | "failed"
+  | "canceled";
+
+export type PostingRun = {
+  id: string;
+  org_id: string;
+  posting_id: string;
+  connection_id: string | null;
+  status: PostingRunStatus;
+  trigger_run_id: string | null;
+  live_view_url: string | null;
+  external_url: string | null;
+  error: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type PostingRunEvent = {
+  id: string;
+  run_id: string;
+  org_id: string;
+  type: string;
+  message: string | null;
+  screenshot_url: string | null;
   created_at: string;
 };
 
@@ -185,6 +235,9 @@ export type Database = {
       referrals: Table<Referral>;
       agent_runs: Table<AgentRun>;
       agent_events: Table<AgentEvent>;
+      board_credentials: Table<BoardCredential>;
+      posting_runs: Table<PostingRun>;
+      posting_run_events: Table<PostingRunEvent>;
     };
     Views: Record<string, never>;
     Functions: Record<string, never>;

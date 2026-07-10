@@ -113,6 +113,59 @@ for the database. For Playwright-backed browsing in production set
 `WEB_BROWSE_MODE=playwright` and `PLAYWRIGHT_CHROMIUM_PATH` (the default `fetch`
 mode needs no extra setup).
 
+## Browser posting agent (posts to real job boards)
+
+Beyond the built-in adapters, the platform can post a job to **any board with a
+"post a job" page** by driving a real browser:
+
+- **Configure a board** under *Job boards → Browser-agent boards*: the post-a-job
+  URL, optional login URL + username, and a password (encrypted at rest with
+  AES-256-GCM via `CREDENTIALS_ENC_KEY`; the DB only ever holds ciphertext).
+- **Publish** a posting → for each enabled browser board a durable **Trigger.dev**
+  job (`src/trigger/postJobToBoard.ts`) opens a **stealth browser**
+  (Browserbase by default; `src/lib/browser/session.ts`) and runs the
+  **board-poster agent** (`src/lib/agent/board-poster.ts`) — a Claude tool-use loop
+  that reads the page (accessibility "set of marks" + screenshots) and fills/submits
+  the form.
+- **Human-in-the-loop:** on a CAPTCHA / 2FA / ambiguity the run enters
+  `needs_human`; *Posting Runs → run* shows the **live browser view** and a resume
+  button. The password is fed to the page via a `<SECRET_PASSWORD>` token so it never
+  enters the LLM context.
+
+Setup:
+
+```bash
+# 1. Trigger.dev project (durable jobs)
+npx trigger.dev@latest login
+npm run trigger:dev      # local worker while developing
+npm run trigger:deploy   # deploy the worker
+
+# 2. Env — app (Vercel) needs:
+#    TRIGGER_SECRET_KEY, TRIGGER_PROJECT_REF, CREDENTIALS_ENC_KEY,
+#    BROWSER_PROVIDER, BROWSERBASE_API_KEY, BROWSERBASE_PROJECT_ID, ANTHROPIC_API_KEY
+# 3. Env — Trigger.dev worker environment ALSO needs:
+#    SUPABASE_SERVICE_ROLE_KEY (service role lives ONLY here, not in Vercel)
+#    + ANTHROPIC/BROWSERBASE/CREDENTIALS_ENC_KEY (same values)
+```
+
+Test the full loop locally without real boards: set `BROWSER_PROVIDER=local`
+(uses the bundled Chromium), run `npm run dev` + `npm run trigger:dev`, add a
+browser board pointing at `http://localhost:3000/dev/mock-board`, and publish. The
+agent fills the mock board and records the resulting URL; add `?require_code=1` to
+the board URL to exercise the human-in-the-loop pause.
+
+## Security notes
+
+- **RLS everywhere**, org-scoped; internal helper functions are revoked from `anon`
+  and kept off the REST surface. Run `supabase` advisors after migrations.
+- **Credentials** (board logins) are AES-256-GCM encrypted; the key lives only in
+  server/worker env. The **service-role key** lives only in the Trigger.dev worker —
+  the web app runs on the anon key + `SECURITY DEFINER` RPCs.
+- **Résumés** are in a **private** bucket; recruiters read them via short-lived
+  signed URLs scoped to their org.
+- **Validation** via `zod` on browser-board config; passwords are never returned to
+  the client.
+
 ## Extending job boards
 
 Add a file in `src/lib/boards/` implementing `JobBoardAdapter` (see
