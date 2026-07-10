@@ -1,52 +1,43 @@
 import { notFound } from "next/navigation";
-import { createSupabaseAdminClient } from "@/lib/supabase/admin";
-import type { Application } from "@/lib/db/types";
+import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { Card, CardBody, Button, Textarea, Label } from "@/components/ui";
 import { submitScreening } from "./actions";
 
 export const dynamic = "force-dynamic";
+
+type Screening = {
+  application_id: string;
+  status: string;
+  posting_title: string;
+  candidate_name: string;
+  answered: boolean;
+  questions: { id: string; prompt: string }[];
+};
 
 export default async function ScreeningPortalPage({
   params,
 }: {
   params: { appId: string };
 }) {
-  const supabase = createSupabaseAdminClient();
+  const supabase = createSupabaseServerClient();
+  const { data } = await supabase.rpc("get_screening", {
+    p_application_id: params.appId,
+  } as never);
 
-  const { data: appRaw } = await supabase
-    .from("applications")
-    .select("*,job_postings(title),candidates(name)")
-    .eq("id", params.appId)
-    .maybeSingle();
-  const app = appRaw as
-    | (Application & { job_postings: { title: string } | null; candidates: { name: string } | null })
-    | null;
-  if (!app) notFound();
+  const screening = data as unknown as Screening | null;
+  if (!screening || !screening.application_id) notFound();
 
-  const { data: questions } = await supabase
-    .from("screening_questions")
-    .select("*")
-    .eq("posting_id", app.posting_id)
-    .order("position", { ascending: true });
-
-  const { data: responses } = await supabase
-    .from("screening_responses")
-    .select("*")
-    .eq("application_id", params.appId);
-
-  const hasAnswered = (responses ?? []).some((r) => r.answer.trim().length > 0);
-  const postingTitle = app.job_postings?.title ?? "the role";
-  const candidateName = app.candidates?.name ?? "there";
+  const { posting_title, candidate_name, answered, status, questions } = screening;
 
   // Already submitted → thank-you screen.
-  if (hasAnswered || app.status === "screened" || app.status === "referred") {
+  if (answered || status === "screened" || status === "referred") {
     return (
       <main className="mx-auto max-w-xl px-6 py-16">
         <Card>
           <CardBody>
-            <h1 className="text-2xl font-bold text-slate-900">Thanks, {candidateName}!</h1>
+            <h1 className="text-2xl font-bold text-slate-900">Thanks, {candidate_name}!</h1>
             <p className="mt-3 text-slate-600">
-              Your application for <strong>{postingTitle}</strong> and your
+              Your application for <strong>{posting_title}</strong> and your
               screening answers have been received. Our team will review your
               responses and reach out about next steps.
             </p>
@@ -61,14 +52,14 @@ export default async function ScreeningPortalPage({
   return (
     <main className="mx-auto max-w-xl px-6 py-12">
       <h1 className="text-2xl font-bold text-slate-900">
-        Screening questions — {postingTitle}
+        Screening questions — {posting_title}
       </h1>
       <p className="mt-2 text-slate-600">
         A few quick questions. Answer in a couple of sentences each.
       </p>
 
       <form action={action} className="mt-6 space-y-5">
-        {(questions ?? []).length === 0 && (
+        {questions.length === 0 && (
           <Card>
             <CardBody className="text-sm text-slate-600">
               No screening questions have been set for this role yet. You can
@@ -76,7 +67,7 @@ export default async function ScreeningPortalPage({
             </CardBody>
           </Card>
         )}
-        {(questions ?? []).map((q, i) => (
+        {questions.map((q, i) => (
           <div key={q.id}>
             <Label htmlFor={`q_${q.id}`}>
               {i + 1}. {q.prompt}

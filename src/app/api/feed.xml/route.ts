@@ -1,11 +1,12 @@
-import { createSupabaseAdminClient } from "@/lib/supabase/admin";
+import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { env } from "@/lib/env";
 
 export const dynamic = "force-dynamic";
 
 /** Public RSS feed of all published roles (the RssFeedAdapter's output). */
 export async function GET() {
-  const supabase = createSupabaseAdminClient();
+  // Anon role: published postings are world-readable via RLS.
+  const supabase = createSupabaseServerClient();
   const { data: postings } = await supabase
     .from("job_postings")
     .select("*")

@@ -1,6 +1,6 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { requireSession } from "@/lib/auth";
-import { createSupabaseAdminClient } from "@/lib/supabase/admin";
+import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { hasAnthropicKey } from "@/lib/env";
 import { runAgent } from "@/lib/agent/runner";
 
@@ -9,8 +9,8 @@ export const maxDuration = 120;
 
 /**
  * Streams the hiring agent's response as newline-delimited JSON events.
- * Auth: the signed-in member's session establishes the org; tools then run
- * with the service-role client scoped to that org id.
+ * Auth: the signed-in member's session establishes the org; tools then run as
+ * that member under RLS (no service-role key needed).
  */
 export async function POST(req: Request) {
   if (!hasAnthropicKey()) {
@@ -25,7 +25,7 @@ export async function POST(req: Request) {
   const message = (body.message ?? "").trim();
   if (!message) return Response.json({ error: "Empty message" }, { status: 400 });
 
-  const supabase = createSupabaseAdminClient();
+  const supabase = createSupabaseServerClient();
 
   // Resolve or create the conversation run.
   let runId = body.runId ?? null;

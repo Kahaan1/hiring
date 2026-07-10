@@ -1,14 +1,13 @@
 "use server";
 
 import { redirect } from "next/navigation";
-import { createSupabaseAdminClient } from "@/lib/supabase/admin";
-import { generateScreeningQuestions } from "@/lib/screening";
-import { hasAnthropicKey } from "@/lib/env";
+import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 /**
- * Public apply action. Runs with the service-role client (no end-user session)
- * and performs its own scoping: it only touches the posting referenced by the
- * submitted slug and inserts a candidate + application for that posting's org.
+ * Public apply action. Runs as the anon role (no session). The résumé is
+ * uploaded to the public bucket and the candidate + application are created via
+ * the `apply_to_posting` SECURITY DEFINER function, which validates that the
+ * posting is published. No service-role key required.
  */
 export async function applyToPosting(formData: FormData) {
   const slug = String(formData.get("slug") ?? "");
@@ -21,20 +20,13 @@ export async function applyToPosting(formData: FormData) {
     throw new Error("Name and email are required.");
   }
 
-  const supabase = createSupabaseAdminClient();
-  const { data: posting } = await supabase
-    .from("job_postings")
-    .select("*")
-    .eq("slug", slug)
-    .eq("status", "published")
-    .single();
-  if (!posting) throw new Error("This role is no longer open.");
+  const supabase = createSupabaseServerClient();
 
-  // Upload résumé if provided.
-  let resumeUrl: string | null = null;
+  // Upload résumé if provided (anon insert into the public 'resumes' bucket).
+  let resumeUrl = "";
   if (resume && resume instanceof File && resume.size > 0) {
     const ext = resume.name.split(".").pop() ?? "pdf";
-    const path = `${posting.org_id}/${crypto.randomUUID()}.${ext}`;
+    const path = `${slug}/${crypto.randomUUID()}.${ext}`;
     const { error: upErr } = await supabase.storage
       .from("resumes")
       .upload(path, resume, { contentType: resume.type || "application/octet-stream" });
@@ -44,63 +36,14 @@ export async function applyToPosting(formData: FormData) {
     }
   }
 
-  // Upsert candidate by email within the org.
-  const { data: existing } = await supabase
-    .from("candidates")
-    .select("*")
-    .eq("org_id", posting.org_id)
-    .eq("email", email)
-    .maybeSingle();
+  const { data, error } = await supabase.rpc("apply_to_posting", {
+    p_slug: slug,
+    p_name: name,
+    p_email: email,
+    p_phone: phone,
+    p_resume_url: resumeUrl,
+  } as never);
+  if (error) throw new Error(error.message);
 
-  let candidateId = existing?.id;
-  if (candidateId) {
-    await supabase
-      .from("candidates")
-      .update({ name, phone: phone || null, resume_url: resumeUrl ?? existing?.resume_url })
-      .eq("id", candidateId);
-  } else {
-    const { data: created, error } = await supabase
-      .from("candidates")
-      .insert({
-        org_id: posting.org_id,
-        name,
-        email,
-        phone: phone || null,
-        resume_url: resumeUrl,
-        source: "hosted",
-      })
-      .select("id")
-      .single();
-    if (error || !created) throw new Error(`Could not save application: ${error?.message}`);
-    candidateId = created.id;
-  }
-
-  // Create the application (or reuse if they already applied).
-  const { data: app } = await supabase
-    .from("applications")
-    .upsert(
-      {
-        org_id: posting.org_id,
-        posting_id: posting.id,
-        candidate_id: candidateId!,
-        status: "screening",
-      },
-      { onConflict: "posting_id,candidate_id" },
-    )
-    .select("id")
-    .single();
-
-  // Ensure screening questions exist (requires the agent key).
-  if (hasAnthropicKey()) {
-    try {
-      await generateScreeningQuestions(supabase, {
-        postingId: posting.id,
-        orgId: posting.org_id,
-      });
-    } catch {
-      // Non-fatal: the portal will show whatever questions exist.
-    }
-  }
-
-  redirect(`/apply/${app!.id}`);
+  redirect(`/apply/${data as unknown as string}`);
 }
